@@ -146,18 +146,34 @@ def runs(keys: list) -> list:
     return out
 
 
+OPEN_MONTHS = 2   # the latest months with rows that stay unfolded; everything else is folded
+
+
 def group_requests(stamps: list, sheet_id: int) -> list:
     """Row groups for a tab whose data rows (from row 2 down) carry these timestamps, latest first.
 
     The first row of each year and of each month stays outside its group, so it remains
-    in view as the group's title when the group is folded. Years come first (outer level).
+    in view as the group's title when the group is folded. Years are the outer level.
+    Every group is folded except the latest OPEN_MONTHS months and the years they are in.
+    The first request shows every row again, in case groups deleted just before left rows hidden.
     """
-    def group(start: int, end: int) -> dict:   # data rows start+1 .. end-1; data row i is sheet row index i+1
-        return {"addDimensionGroup": {"range": {"sheetId": sheet_id, "dimension": "ROWS",
-                                                "startIndex": start + 2, "endIndex": end + 1}}}
-    years = [group(s, e) for s, e in runs([t[:4] for t in stamps]) if e - s > 1]
-    months = [group(s, e) for s, e in runs([t[:7] for t in stamps]) if e - s > 1]
-    return years + months
+    def span(start: int, end: int) -> dict:   # data rows start+1 .. end-1; data row i is sheet row index i+1
+        return {"sheetId": sheet_id, "dimension": "ROWS", "startIndex": start + 2, "endIndex": end + 1}
+
+    months = [t[:7] for t in stamps]
+    keep_open = set(sorted(set(months), reverse=True)[:OPEN_MONTHS])
+    open_years = {m[:4] for m in keep_open}
+    levels = [(1, [t[:4] for t in stamps], open_years), (2, months, keep_open)]
+    made = [(depth, keys[s], span(s, e)) for depth, keys, _ in levels for s, e in runs(keys) if e - s > 1]
+    show_all = {"updateDimensionProperties": {
+        "range": {"sheetId": sheet_id, "dimension": "ROWS", "startIndex": 1},
+        "properties": {"hiddenByUser": False}, "fields": "hiddenByUser"}}
+    add = [{"addDimensionGroup": {"range": rng}} for _, _, rng in made]
+    fold = [{"updateDimensionGroup": {"dimensionGroup": {"range": rng, "depth": depth, "collapsed": True},
+                                      "fields": "collapsed"}}
+            for depth, key, rng in sorted(made, key=lambda g: -g[0])
+            if key not in levels[depth - 1][2]]
+    return [show_all] + add + fold
 
 
 def groups(folder: Path = None) -> dict:
