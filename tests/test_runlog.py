@@ -33,6 +33,23 @@ class Rows(unittest.TestCase):
         self.assertEqual(todo["buggy"]["new_rows"][0][5], "Cancelled")
         self.assertEqual(todo["tee"]["new_rows"], [])
 
+    def test_groups_leave_the_first_row_of_each_year_and_month_as_the_title(self):
+        stamps = ["2026-11-24 12:00:00", "2026-11-22 12:00:00", "2026-10-28 09:00:23",
+                  "2025-08-07 09:00:11", "2025-08-06 13:26:42", "2025-08-02 11:22:32", "2024-12-12 09:10:26"]
+        spans = [(r["addDimensionGroup"]["range"]["startIndex"], r["addDimensionGroup"]["range"]["endIndex"])
+                 for r in runlog.group_requests(stamps, 7)]
+        # sheet rows 2-8; years 2026 (rows 2-4) and 2025 (rows 5-7), then months Nov 2026 and Aug 2025
+        self.assertEqual(spans, [(2, 4), (5, 7), (2, 3), (5, 7)])
+        self.assertEqual(runlog.group_requests(stamps[-1:], 7), [])
+
+    def test_groups_cover_only_rows_already_in_the_sheet(self):
+        for date in ("26-11-2026", "24-11-2026", "22-11-2026"):
+            runlog.record("tee", {"Playing date": date, "Result": "Booked", "Made by": "Bot",
+                                  "Attempt made at": "2026-11-20 12:00:0" + date[1]}, self.folder)
+        (self.folder / runlog.STATE).write_text('{"tee": 2}')
+        made = runlog.groups(self.folder)
+        self.assertEqual((made["Tee time"]["rows"], made["My tee times"]["rows"], made["Buggy"]["rows"]), (2, 2, 0))
+
     def test_a_folder_that_cannot_be_written_does_not_raise(self):
         blocked = self.folder / "file"
         blocked.write_text("")

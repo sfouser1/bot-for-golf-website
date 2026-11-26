@@ -8,6 +8,7 @@ Documents). A Claude session copies new rows to the Google Sheet:
     .venv/bin/python -m teebot.runlog mark --tee 5 --buggy 3   # after copying: counts from `pending`
     .venv/bin/python -m teebot.runlog add tee "Result=Cancelled" "Playing date=22-11-2026" "Slot=01:41 PM"
     .venv/bin/python -m teebot.runlog message yes|no       # did the last buggy result reach iMessage
+    .venv/bin/python -m teebot.runlog groups               # the sheet's year and month row groups, as JSON
 
 Writing a row never stops a booking: every failure here is swallowed.
 """
@@ -29,6 +30,15 @@ COLUMNS = {
             "Answer for each choice", "Slots free just after", "Reason if failed", "Made by", "Notes"],
     "buggy": ["Attempt made at", "Playing date", "Day", "Session", "Hole", "Result", "Source",
               "Buggies free at the time", "Looks made", "Reason if failed", "iMessage sent", "Notes"],
+}
+
+
+# The sheet's tabs: numeric id, which log feeds it, and which rows it shows.
+TABS = {
+    "Tee time": (437882316, "tee", lambda row: True),
+    "Buggy": (2, "buggy", lambda row: True),
+    "My tee times": (1001, "tee", lambda row: row.get("Made by") in ("Bot", "By hand on the site")),
+    "My buggies": (1002, "buggy", lambda row: row.get("Source") not in ("", None, "On the site")),
 }
 
 
@@ -126,6 +136,41 @@ def pending(folder: Path = None) -> dict:
     return out
 
 
+def runs(keys: list) -> list:
+    """(start, end) of each stretch of equal neighbours, end not included."""
+    out, start = [], 0
+    for i in range(1, len(keys) + 1):
+        if i == len(keys) or keys[i] != keys[start]:
+            out.append((start, i))
+            start = i
+    return out
+
+
+def group_requests(stamps: list, sheet_id: int) -> list:
+    """Row groups for a tab whose data rows (from row 2 down) carry these timestamps, latest first.
+
+    The first row of each year and of each month stays outside its group, so it remains
+    in view as the group's title when the group is folded. Years come first (outer level).
+    """
+    def group(start: int, end: int) -> dict:   # data rows start+1 .. end-1; data row i is sheet row index i+1
+        return {"addDimensionGroup": {"range": {"sheetId": sheet_id, "dimension": "ROWS",
+                                                "startIndex": start + 2, "endIndex": end + 1}}}
+    years = [group(s, e) for s, e in runs([t[:4] for t in stamps]) if e - s > 1]
+    months = [group(s, e) for s, e in runs([t[:7] for t in stamps]) if e - s > 1]
+    return years + months
+
+
+def groups(folder: Path = None) -> dict:
+    """Group requests for every tab, from the rows already copied to the sheet."""
+    done = synced(folder)
+    out = {}
+    for title, (sheet_id, kind, shown) in TABS.items():
+        rows = read_rows(kind, folder)[:int(done.get(kind, 0))]
+        stamps = sorted((r["Attempt made at"] for r in rows if shown(r)), reverse=True)
+        out[title] = {"sheetId": sheet_id, "rows": len(stamps), "requests": group_requests(stamps, sheet_id)}
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="The bookings log and what is still to copy to the sheet.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -139,9 +184,12 @@ def main() -> int:
     add.add_argument("fields", nargs="+", help='"Column=value"')
     message = sub.add_parser("message", help="note whether the last buggy result was sent by iMessage")
     message.add_argument("sent", choices=["yes", "no"])
+    sub.add_parser("groups", help="the sheet's year and month row groups, as JSON requests")
     args = parser.parse_args()
 
-    if args.command == "pending":
+    if args.command == "groups":
+        print(json.dumps(groups()))
+    elif args.command == "pending":
         print(json.dumps(pending(), indent=1))
     elif args.command == "mark":
         state = synced()
