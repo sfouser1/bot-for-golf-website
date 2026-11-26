@@ -21,6 +21,10 @@ The user's phrase is the instruction to run the booking; do not ask for confirma
 
 Run `./book-sunday.sh --rehearse` in the foreground and report the plan it prints. Nothing is held or booked.
 
+## Bookings log
+
+A live run adds its own row (booked or not) to the bookings log on the Mac. After `RUN ENDED`, copy new rows to the Google Sheet: follow `docs/bookings-log.md`.
+
 ## Rules
 
 - Never start a second run while one is still going; the site allows one session per membership, and two runs can book two slots.

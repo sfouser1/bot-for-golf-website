@@ -34,6 +34,10 @@ With no other instruction, run these and report them together:
 - Logs: `~/.tngf-teebot/debug/buggy-friday.log` and `buggy-watch.log`.
 - Each job ends by sending its result line as an iMessage to `NOTIFY_IMESSAGE_TO` in `.env`. A log ending `Message NOT sent` means macOS has not yet been allowed to let scheduled jobs use Messages (a one-time Allow on the Mac's screen; `./buggy-schedule.sh test-message` brings the prompt up). Until then `./buggy-schedule.sh relay`, left running from a terminal, sends what the jobs could not; check it with `pgrep -f "buggy-schedule.sh relay"`.
 
+## Bookings log
+
+Every live book, watch and cancel adds its own row to the bookings log on the Mac, including the unattended Friday job. After any of the steps above (including a plain status look), copy new rows to the Google Sheet: follow `docs/bookings-log.md`.
+
 ## Rules
 
 - A buggy command and a tee-time booking run must not overlap: the site allows one session per membership. The commands refuse while `teebot.book` is running; do not work around it, and do not start a watcher that would be running during a tee-time booking window without telling the user it will be paused by hand (`remove watch`) first.

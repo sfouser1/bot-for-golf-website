@@ -21,6 +21,6 @@ echo $$ > debug/last-run.pid
 # shellcheck disable=SC2086
 .venv/bin/python -u -W ignore -m teebot.book \
     --session Morning \
-    --order "06:18 AM,06:25 AM,06:39 AM,06:32 AM,06:11 AM,06:04 AM" \
+    --order "06:04 AM,06:18 AM,06:25 AM,06:39 AM,06:32 AM,06:11 AM" \
     --holes 1 \
     $MODE "$@" 2>&1 | tee debug/last-run.log

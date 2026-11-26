@@ -16,6 +16,10 @@ Read-only: this never books, changes or cancels anything.
 
 Run the same command with `--all`. Past bookings are listed newest first.
 
+## Bookings log
+
+After showing the bookings, copy any new rows of the bookings log to the Google Sheet: follow `docs/bookings-log.md`. If the list shows a booking or cancellation the log does not have, add it as that file describes.
+
 ## Rules
 
 - Never run this while a booking run is going or in the minutes before a booking window opens. The site allows one session per membership, and a second login ends the booking run. The command refuses by itself; do not work around it.

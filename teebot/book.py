@@ -24,6 +24,7 @@ from urllib.parse import urljoin
 import requests
 from dotenv import load_dotenv
 
+from . import runlog
 from .client import BOOKING, TIMEOUT, TngfClient, TngfError
 from .list_slots import IST, next_sunday
 from .race import ERROR, HELD, NOT_OPEN, OTHER, SESSION, TAKEN, Race, Reply
@@ -205,6 +206,16 @@ def main() -> int:
         print("Fill in TNGF_MEMBER_ID and TNGF_PASSWORD in .env first.", file=sys.stderr)
         return 2
 
+    # One row in the bookings log for every live attempt, whatever its result.
+    attempt = None
+    if args.live:
+        attempt = {"Playing date": args.date, "Session": args.session, "Made by": "Bot",
+                   "Players": ", ".join([member_id.upper()] + partners)}
+
+    def note(**fields) -> None:
+        if attempt is not None:
+            attempt.update(fields)
+
     client = TngfClient()
     try:
         client.login(member_id, password)
@@ -219,18 +230,26 @@ def main() -> int:
                 candidates.sort(key=lambda c: (order.index(minutes(c["time"])), holes.index(c["hole_no"])))
         if not candidates:
             print("No free member slots match those preferences.", file=sys.stderr)
+            note(Result="Not booked", **{"Reason if failed": "no free member slots matched the preferences",
+                                         "Slots free just after": runlog.free_summary(day)})
             return 1
+        note(**{"Order tried": ", ".join(f"{c['time']} h{c['hole_no']}" for c in candidates[:12])})
 
         by_username = {str(m.get("username", "")).upper(): m for m in client.members()}
         missing = [p for p in partners if p not in by_username]
         if missing:
             print(f"Not in the member list: {', '.join(missing)}", file=sys.stderr)
+            note(Result="Not booked", **{"Reason if failed": f"not in the member list: {', '.join(missing)}"})
             return 1
         player_ids = [client.user["id"]] + [by_username[p]["id"] for p in partners]
+        note(Players=", ".join(
+            f"{m.get('first_name', '')} {m.get('last_name', '')}".strip() + f" ({code})"
+            for code, m in [(member_id.upper(), client.user)] + [(p, by_username[p]) for p in partners]))
         need = candidates[0]["min_members"]
         if not need <= len(player_ids) <= candidates[0]["max_players"]:
             print(f"These slots need {need} to {candidates[0]['max_players']} members; "
                   f"you have {len(player_ids)}. Check TNGF_PLAYERS in .env.", file=sys.stderr)
+            note(Result="Not booked", **{"Reason if failed": f"wrong number of players ({len(player_ids)})"})
             return 1
 
         opens_at = opening_moment(day, candidates)
@@ -270,12 +289,20 @@ def main() -> int:
 
         slots = list(candidates)
         logins_left = 1
+        held_at = {}
+
+        def hold(slot: dict) -> Reply:
+            reply = requests_out.hold(args.date, slot)
+            if reply.kind == HELD:
+                held_at.setdefault((slot["time"], slot["hole_no"]), time.time())
+            return reply
+
         while True:
             requests_out = HoldRequests(client, min(len(slots) * 2, 12))
             log(f"{requests_out.warm_up()} connections open.")
             # Times below are on this computer's clock; the site's clock is `offset` ahead.
             open_local = max(opens_at.timestamp() - offset, time.time())
-            race = Race(slots, lambda slot: requests_out.hold(args.date, slot), log,
+            race = Race(slots, hold, log,
                         open_at=open_local, deadline=open_local + TRY_FOR,
                         stagger=args.stagger, grace=args.grace, max_inflight=MAX_INFLIGHT)
             outcome = race.run()
@@ -286,6 +313,8 @@ def main() -> int:
             if logins_left == 0:
                 print("Session ended again. Something else is logging in with this membership. Stopping.",
                       file=sys.stderr)
+                note(Result="Not booked",
+                     **{"Reason if failed": "the session ended twice: something else logged in with this membership"})
                 return 1
             logins_left -= 1
             log("Session ended; logging in again.")
@@ -295,10 +324,17 @@ def main() -> int:
             if not slots:
                 break
 
+        note(**{"Answer for each choice": ", ".join(
+            f"{state.slot['time']} " + ("held" if state.urls else "taken" if state.taken_seen else "no answer needed")
+            for state in outcome.states)})
         booked = None
         refused = False
         if outcome.best:
             slot, url = outcome.best.slot, outcome.best.urls[0]
+            won = held_at.get((slot["time"], slot["hole_no"]))
+            note(Slot=slot["time"], Hole=slot["hole_no"],
+                 **{"Choice obtained": f"{candidates.index(slot) + 1} of {len(candidates)}",
+                    "Seconds after opening": f"{won - open_local:.2f}" if won else ""})
             log(f"Holding {slot['time']} hole {slot['hole_no']}. Confirming...")
             done = client.confirm_slot(url, player_ids)
             if done.status_code in (200, 202):
@@ -313,13 +349,19 @@ def main() -> int:
                     listed = False
                 if listed:
                     print(f"BOOKED: {args.date} {slot['time']}, hole {slot['hole_no']}.")
+                    note(Result="Booked")
                 else:
+                    note(Result="Unconfirmed", **{"Reason if failed": "the site accepted the booking but it "
+                                                  "was not in the booking list; slot not released"})
                     print(f"The site accepted the booking for {slot['time']} hole {slot['hole_no']} "
                           f"(HTTP {done.status_code}) but it is not in the booking list yet. "
                           "Check the site; the slot was NOT released.", file=sys.stderr)
             else:
                 refused = True
                 print(f"Confirm was refused (HTTP {done.status_code}): {done.text[:300]}", file=sys.stderr)
+                note(Result="Not booked", Slot="", Hole="",
+                     **{"Reason if failed": f"held {slot['time']} but the confirm was refused "
+                                            f"(HTTP {done.status_code})"})
 
         # Give back everything else we are holding, including holds that answer late.
         for url in race.drain(HOLD_TIMEOUT[1] + HOLD_TIMEOUT[0]):
@@ -330,6 +372,12 @@ def main() -> int:
             print("Some requests never answered. If one of them held a slot, the site frees it "
                   "by itself when the hold times out.", file=sys.stderr)
 
+        if attempt is not None:
+            try:   # what is left on the day, for the log
+                note(**{"Slots free just after": runlog.free_summary(
+                    client.slots_for_date(args.date).get("data") or {})})
+            except (TngfError, requests.RequestException, ValueError, KeyError):
+                pass
         if booked:
             return 0
         if refused:
@@ -338,11 +386,19 @@ def main() -> int:
         reasons = {"all_taken": "all preferred slots were taken.", "timeout": "ran out of time.",
                    "session": "the session ended and no slot was left to try."}
         print("Did not get a slot: " + reasons.get(outcome.reason, outcome.reason), file=sys.stderr)
+        note(Result="Not booked", **{"Reason if failed": reasons.get(outcome.reason, outcome.reason)})
         return 1
     except TngfError as err:
         print(f"Stopped: {err}", file=sys.stderr)
+        note(Result="Not booked", **{"Reason if failed": f"stopped: {err}"})
         return 1
     finally:
+        if attempt is not None:
+            crashed = sys.exc_info()[0]
+            if not attempt.get("Result") and crashed and crashed is not SystemExit:
+                note(Result="Not booked", **{"Reason if failed": f"the run stopped early ({crashed.__name__})"})
+            if attempt.get("Result"):
+                runlog.record("tee", attempt)
         closed = client.logout()
         if closed:
             print("Logged out: " + ", ".join(closed))

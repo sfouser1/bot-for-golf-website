@@ -1,0 +1,174 @@
+"""A log of every booking attempt, kept on this Mac.
+
+Each live tee-time or buggy attempt adds one row to a CSV file in
+~/.tngf-teebot/bookings-log (a folder the scheduled jobs can write to, unlike
+Documents). A Claude session copies new rows to the Google Sheet:
+
+    .venv/bin/python -m teebot.runlog pending              # rows not yet in the sheet, as JSON
+    .venv/bin/python -m teebot.runlog mark --tee 5 --buggy 3   # after copying: counts from `pending`
+    .venv/bin/python -m teebot.runlog add tee "Result=Cancelled" "Playing date=22-11-2026" "Slot=01:41 PM"
+    .venv/bin/python -m teebot.runlog message yes|no       # did the last buggy result reach iMessage
+
+Writing a row never stops a booking: every failure here is swallowed.
+"""
+import argparse
+import csv
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from .list_slots import IST
+
+LOG_DIR = Path.home() / ".tngf-teebot" / "bookings-log"
+STATE = "synced.json"
+
+COLUMNS = {
+    "tee": ["Attempt made at", "Playing date", "Day", "Session", "Result", "Slot", "Hole",
+            "Choice obtained", "Order tried", "Seconds after opening", "Players",
+            "Answer for each choice", "Slots free just after", "Reason if failed", "Made by", "Notes"],
+    "buggy": ["Attempt made at", "Playing date", "Day", "Session", "Hole", "Result", "Source",
+              "Buggies free at the time", "Looks made", "Reason if failed", "iMessage sent", "Notes"],
+}
+
+
+def stamp(moment: datetime = None) -> str:
+    """Year first, so a spreadsheet reads it as a date whatever its region."""
+    return (moment or datetime.now(IST)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def iso_date(text: str) -> str:
+    """The bot's DD-MM-YYYY as YYYY-MM-DD; anything else is left alone."""
+    try:
+        return datetime.strptime(text, "%d-%m-%Y").strftime("%Y-%m-%d")
+    except ValueError:
+        return text
+
+
+def day_name(date_iso: str) -> str:
+    try:
+        return datetime.strptime(date_iso, "%Y-%m-%d").strftime("%a")
+    except ValueError:
+        return ""
+
+
+def read_rows(kind: str, folder: Path = None) -> list:
+    path = (folder or LOG_DIR) / f"{kind}.csv"
+    if not path.exists():
+        return []
+    with path.open(newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def write_rows(kind: str, rows: list, folder: Path = None) -> None:
+    folder = folder or LOG_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / f".{kind}.csv.new"
+    with tmp.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=COLUMNS[kind], extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    tmp.replace(folder / f"{kind}.csv")
+
+
+def record(kind: str, fields: dict, folder: Path = None) -> bool:
+    """Add one row. Returns False (and says so) instead of raising."""
+    try:
+        folder = folder or LOG_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        row = {name: "" for name in COLUMNS[kind]}
+        row.update({k: str(v) for k, v in fields.items() if k in row and v is not None})
+        row["Attempt made at"] = row["Attempt made at"] or stamp()
+        row["Playing date"] = iso_date(row["Playing date"])
+        row["Day"] = row["Day"] or day_name(row["Playing date"])
+        path = folder / f"{kind}.csv"
+        new = not path.exists()
+        with path.open("a", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=COLUMNS[kind])
+            if new:
+                writer.writeheader()
+            writer.writerow(row)
+        return True
+    except Exception as err:  # the log must never break a booking
+        print(f"(Bookings log not written: {err})", file=sys.stderr)
+        return False
+
+
+def free_summary(day: dict) -> str:
+    """Free member slots for a day, e.g. 'Morning h5: 06:25 AM; Afternoon h10: 01:23 PM'."""
+    free = {str(h): {e["slot"] for e in entries} for h, entries in (day.get("available_slots") or {}).items()}
+    parts = []
+    blocks = (day.get("templates") or {}).get("template_details") or []
+    for block in sorted(blocks, key=lambda b: (b.get("session", 0), b["hole_no"])):
+        if block.get("guest_only"):
+            continue
+        open_slots = [t for t in block["slots"] if t in free.get(str(block["hole_no"]), set())]
+        if open_slots:
+            parts.append(f"{block['session_name']} h{block['hole_no']}: {', '.join(open_slots)}")
+    return "; ".join(parts) or "none"
+
+
+def synced(folder: Path = None) -> dict:
+    try:
+        return json.loads(((folder or LOG_DIR) / STATE).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def pending(folder: Path = None) -> dict:
+    done = synced(folder)
+    out = {"sheet": done.get("sheet", "")}
+    for kind, names in COLUMNS.items():
+        rows = read_rows(kind, folder)
+        start = min(int(done.get(kind, 0)), len(rows))
+        out[kind] = {"total": len(rows), "already_in_sheet": start,
+                     "new_rows": [[row.get(n, "") for n in names] for row in rows[start:]]}
+    return out
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="The bookings log and what is still to copy to the sheet.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("pending", help="rows not yet copied to the Google Sheet, as JSON")
+    mark = sub.add_parser("mark", help="record how many rows are now in the sheet")
+    mark.add_argument("--tee", type=int)
+    mark.add_argument("--buggy", type=int)
+    mark.add_argument("--sheet", help="the Google Sheet's id or link")
+    add = sub.add_parser("add", help='add a row by hand: add tee "Result=Cancelled" "Slot=06:04 AM"')
+    add.add_argument("kind", choices=sorted(COLUMNS))
+    add.add_argument("fields", nargs="+", help='"Column=value"')
+    message = sub.add_parser("message", help="note whether the last buggy result was sent by iMessage")
+    message.add_argument("sent", choices=["yes", "no"])
+    args = parser.parse_args()
+
+    if args.command == "pending":
+        print(json.dumps(pending(), indent=1))
+    elif args.command == "mark":
+        state = synced()
+        for key in ("tee", "buggy", "sheet"):
+            if getattr(args, key) is not None:
+                state[key] = getattr(args, key)
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        (LOG_DIR / STATE).write_text(json.dumps(state))
+        print(json.dumps(state))
+    elif args.command == "add":
+        fields = dict(f.split("=", 1) for f in args.fields)
+        unknown = [k for k in fields if k not in COLUMNS[args.kind]]
+        if unknown:
+            print(f"No such column: {', '.join(unknown)}. Columns: {', '.join(COLUMNS[args.kind])}",
+                  file=sys.stderr)
+            return 2
+        return 0 if record(args.kind, fields) else 1
+    elif args.command == "message":
+        try:
+            rows = read_rows("buggy")
+            if rows:
+                rows[-1]["iMessage sent"] = args.sent.capitalize()
+                write_rows("buggy", rows)
+        except Exception as err:
+            print(f"(Bookings log not updated: {err})", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

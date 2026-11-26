@@ -47,10 +47,12 @@ notify() {
     if osascript -e 'on run argv' \
         -e 'tell application "Messages" to send (item 1 of argv) to participant (item 2 of argv) of (1st account whose service type = iMessage)' \
         -e 'end run' "TNGF buggy: $1" "$to" 2>&1; then
-        echo "Message sent."
+        echo "Message sent."; sent=yes
     else
-        echo "Message NOT sent (see the error above)."
+        echo "Message NOT sent (see the error above)."; sent=no
     fi
+    # Note it against the run's row in the bookings log (not for test messages).
+    [ "${2:-}" = "log" ] && (cd "$RUN" && .venv/bin/python -W ignore -m teebot.runlog message "$sent") || true
 }
 
 # result LOGFILE: the last status line of a job's log, without its timestamp.
@@ -114,14 +116,14 @@ status)
 run-friday)
     cd "$RUN"
     caffeinate -i -w $$ &
-    .venv/bin/python -u -W ignore -m teebot.buggy book --date friday --session Afternoon --hole 1 --live --wait || true
-    notify "$(result buggy-friday.log)" ;;
+    TEEBOT_SOURCE="Weekly job" .venv/bin/python -u -W ignore -m teebot.buggy book --date friday --session Afternoon --hole 1 --live --wait || true
+    notify "$(result buggy-friday.log)" log ;;
 run-watch)
     cd "$RUN"
     caffeinate -i -w $$ &
     .venv/bin/python -u -W ignore -m teebot.buggy watch --date "$2" --session "$3" --hole 1 --live || true
     rm -f "$AGENTS/$WATCH.plist"   # one-off: do not start again at the next login
-    notify "$(result buggy-watch.log)" ;;
+    notify "$(result buggy-watch.log)" log ;;
 test-message)
     sync_copy
     : > "$RUN/debug/buggy-test.log"
@@ -141,7 +143,7 @@ relay)
         for f in buggy-friday.log buggy-watch.log; do
             [ -f "$RUN/debug/$f" ] || continue
             if [ "$(tail -n 1 "$RUN/debug/$f")" = "Message NOT sent (see the error above)." ] && [ "$(seen)" -gt "$count" ]; then
-                notify "$(result "$f")"
+                notify "$(result "$f")" log
             fi
         done
         count=$(seen)

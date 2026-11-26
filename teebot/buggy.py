@@ -29,6 +29,7 @@ import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
+from . import runlog
 from .client import BOOKING, DEBUG_DIR, TIMEOUT, TngfClient, TngfError
 from .group import ENV_FILE, booking_run_active
 from .list_slots import IST
@@ -50,8 +51,36 @@ QUIET_FROM = (22, 0)   # no looks from 10:00 PM ...
 QUIET_TO = (3, 30)     # ... to 3:30 AM
 
 
+ATTEMPT = {}           # what this run is trying, for the bookings log
+SAID = {"last": "", "refused": ""}
+
+# How a run's last line reads in the bookings log. Lines not listed here add no row.
+RESULTS = [("BOOKED:", "Booked"), ("ALREADY BOOKED:", "Already booked"), ("FULL:", "Full"),
+           ("CLOSED:", "Closed"), ("NOT BOOKED.", "Not booked"), ("UNCONFIRMED:", "Unconfirmed"),
+           ("STOPPED:", "Not booked"), ("Stopped:", "Not booked"), ("CANCELLED:", "Cancelled"),
+           ("NOT CANCELLED:", "Not cancelled"), ("NOTHING TO CANCEL:", "Nothing to cancel")]
+
+
 def log(line: str) -> None:
     print(f"[{datetime.now(IST):%a %d %b %H:%M:%S}] {line}", flush=True)
+    SAID["last"] = line
+    if line.startswith(("Refused:", "Not booked:", "Look skipped:")):
+        SAID["refused"] = line
+
+
+def log_row(last: str, refused: str, attempt: dict, source: str) -> Optional[dict]:
+    """The bookings-log row for a run that ended with the line `last`, or None for no row."""
+    for prefix, result in RESULTS:
+        if last.startswith(prefix):
+            break
+    else:
+        return None
+    reason = ""
+    if result not in ("Booked", "Already booked", "Cancelled"):
+        reason = last[len(prefix):].strip()
+        if result == "Not booked" and refused:
+            reason = (reason + " Last answer: " + refused.split(":", 1)[1].strip()).strip()
+    return dict(attempt, Result=result, Source=source, **{"Reason if failed": reason})
 
 
 # ---- pure helpers (covered by tests/test_buggy.py) -----------------------
@@ -269,6 +298,8 @@ def cmd_book(args) -> int:
         opens, cutoff = opens_at(conf, date), cutoff_at(conf, date)
         now = datetime.now(IST)
         day = datetime.strptime(date, "%d-%m-%Y")
+        ATTEMPT.update({"Playing date": date, "Session": conf["session_name"], "Hole": args.hole,
+                        "Buggies free at the time": f"{state['free']} of {state['total']}"})
         log(f"Buggy for {day:%a %d %b %Y}, {conf['session_name']}, hole {args.hole}: "
             f"{state['free']} free of {state['total']}; window opens {opens:%a %d %b %I:%M %p}.")
         if state["mine"]:
@@ -329,6 +360,7 @@ def cmd_book(args) -> int:
 def cmd_watch(args) -> int:
     date = resolve_date(args.date, datetime.now(IST).date())
     day = datetime.strptime(date, "%d-%m-%Y")
+    ATTEMPT.update({"Playing date": date, "Session": args.session, "Hole": args.hole, "Looks made": 0})
     log(f"Watching for a free buggy: {day:%a %d %b %Y}, {args.session}, hole {args.hole}"
         + ("" if args.live else " (rehearsal: will report, not book)") + ".")
     cutoff = None
@@ -349,6 +381,8 @@ def cmd_watch(args) -> int:
                     conf = find_conf(confs, args.session)
                     cutoff = cutoff_at(conf, date)
                     state = session_state(conf, bookings, client.user.get("id"))
+                    ATTEMPT["Looks made"] += 1
+                    ATTEMPT["Buggies free at the time"] = f"{state['free']} of {state['total']}"
                     if state["mine"]:
                         log("ALREADY BOOKED: you have a buggy for this session. Watcher done.")
                         return 0
@@ -381,6 +415,7 @@ def cmd_watch(args) -> int:
 def cmd_cancel(args) -> int:
     date = resolve_date(args.date, datetime.now(IST).date())
     day = datetime.strptime(date, "%d-%m-%Y")
+    ATTEMPT.update({"Playing date": date, "Session": args.session})
     with site_session() as client:
         confs, _ = load_day(client, date)
         conf = find_conf(confs, args.session)
@@ -388,6 +423,7 @@ def cmd_cancel(args) -> int:
         if not booked:
             log(f"NOTHING TO CANCEL: no buggy of yours on {day:%a %d %b %Y}, {conf['session_name']}.")
             return 1
+        ATTEMPT["Hole"] = booked.get("hole_no") or ""
         if not args.live:
             log(f"REHEARSAL: would cancel your buggy on {day:%a %d %b %Y}, {conf['session_name']}.")
             return 0
@@ -435,6 +471,13 @@ def main() -> int:
     except (TngfError, requests.RequestException) as err:
         log(f"Stopped: {err}")
         return 1
+    finally:
+        # One row in the bookings log for every live attempt, whatever its result.
+        if getattr(args, "live", False) and ATTEMPT.get("Playing date"):
+            source = "Watcher" if args.command == "watch" else os.environ.get("TEEBOT_SOURCE", "Manual command")
+            row = log_row(SAID["last"], SAID["refused"], ATTEMPT, source)
+            if row:
+                runlog.record("buggy", row)
 
 
 if __name__ == "__main__":
