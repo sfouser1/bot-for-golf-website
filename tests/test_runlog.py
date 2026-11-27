@@ -56,6 +56,10 @@ class Rows(unittest.TestCase):
         (self.folder / runlog.STATE).write_text('{"tee": 2}')
         made = runlog.groups(self.folder)
         self.assertEqual((made["Tee time"]["rows"], made["My tee times"]["rows"], made["Buggy"]["rows"]), (2, 2, 0))
+        # The two tabs that hold rows are sorted by playing date once every row is in view.
+        self.assertEqual([next(iter(r)) for r in made["Tee time"]["requests"][:2]],
+                         ["updateDimensionProperties", "sortRange"])
+        self.assertNotIn("sortRange", [next(iter(r)) for r in made["My tee times"]["requests"]])
 
     def test_a_folder_that_cannot_be_written_does_not_raise(self):
         blocked = self.folder / "file"

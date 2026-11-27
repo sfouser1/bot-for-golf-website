@@ -202,8 +202,18 @@ def groups(folder: Path = None) -> dict:
     out = {}
     for title, (sheet_id, kind, shown) in TABS.items():
         rows = read_rows(kind, folder)[:int(done.get(kind, 0))]
-        stamps = sorted((r["Attempt made at"] for r in rows if shown(r)), reverse=True)
-        out[title] = {"sheetId": sheet_id, "rows": len(stamps), "requests": group_requests(stamps, sheet_id)}
+        # The sheet is sorted by playing date, latest first, so the groups follow that column.
+        stamps = sorted((r["Playing date"] for r in rows if shown(r)), reverse=True)
+        requests = group_requests(stamps, sheet_id)
+        if not title.startswith("My "):
+            # Sort while every row is in view (a sort leaves folded rows where they are): after the
+            # show-all request, before the groups. Playing date, then attempt time, latest first.
+            requests.insert(1, {"sortRange": {
+                "range": {"sheetId": sheet_id, "startRowIndex": 1, "startColumnIndex": 0,
+                          "endColumnIndex": len(COLUMNS[kind])},
+                "sortSpecs": [{"dimensionIndex": 1, "sortOrder": "DESCENDING"},
+                              {"dimensionIndex": 0, "sortOrder": "DESCENDING"}]}})
+        out[title] = {"sheetId": sheet_id, "rows": len(stamps), "requests": requests}
     return out
 
 
