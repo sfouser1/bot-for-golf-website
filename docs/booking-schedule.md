@@ -15,3 +15,26 @@ Notes:
 
 - The Sunday rows match what the site showed on 2026-11-19 (morning blocks open 08:45 AM, afternoon blocks 09:00 AM). The other rows are from the user's table and have not been checked against the site.
 - `book-sunday.sh` covers Sunday morning only. The other playing days need their own date, session and times passed to `teebot.book`.
+
+## Weekly looks (read-only)
+
+Asked for on 2026-11-27. A scheduled job on the Mac (`./buggy-schedule.sh look`, label `in.tngf.amy-tee-look`)
+logs in five minutes after the windows, loads the slots, notes which member slots are free and
+logs out. It is read-only: nothing is held or booked (`teebot/look.py`). A first version held one slot
+and released it; the user asked the same day for no hold at all.
+
+| Look runs | Playing day looked at |
+|---|---|
+| Sun 12:05 PM | Tue |
+| Tue 12:05 PM | Thu |
+| Wed 09:05 AM | Sat |
+| Thu 09:05 AM | Sun |
+
+- No look on a day a real tee booking run was started (asked for on 2026-11-27): a live `teebot.book`
+  run notes the day in `~/.tngf-teebot/bookings-log/last-live-run`, and the look reads it. So on such a
+  day the only login is the booking run's.
+- It skips itself while a booking run (`teebot.book`) is going, because the site allows one login per membership.
+- A look that goes well leaves nothing behind: no log line, no saved slot file, no row in the bookings log
+  (asked for on 2026-11-27). Only a look that goes wrong is written to `~/.tngf-teebot/debug/tee-look.log`
+  and sent as an iMessage.
+- Stop it with `./buggy-schedule.sh remove look`.

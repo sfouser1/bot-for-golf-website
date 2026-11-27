@@ -42,6 +42,26 @@ TABS = {
 }
 
 
+LIVE_RUN = "last-live-run"   # the day of the latest real tee booking run; the weekly look reads it
+
+
+def note_live_run(folder: Path = None) -> None:
+    """Remember that a real booking run started today. Never raises."""
+    try:
+        folder = folder or LOG_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / LIVE_RUN).write_text(datetime.now(IST).strftime("%Y-%m-%d"))
+    except OSError:
+        pass
+
+
+def live_run_today(folder: Path = None) -> bool:
+    try:
+        return ((folder or LOG_DIR) / LIVE_RUN).read_text().strip() == datetime.now(IST).strftime("%Y-%m-%d")
+    except OSError:
+        return False
+
+
 def stamp(moment: datetime = None) -> str:
     """Year first, so a spreadsheet reads it as a date whatever its region."""
     return (moment or datetime.now(IST)).strftime("%Y-%m-%d %H:%M:%S")

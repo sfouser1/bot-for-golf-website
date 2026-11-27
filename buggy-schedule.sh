@@ -1,10 +1,11 @@
 #!/bin/bash
-# Scheduled buggy bookings, run by macOS (launchd) so they survive a closed terminal or a restart.
+# Scheduled buggy bookings and the weekly tee-slot looks, run by macOS (launchd) so they survive a closed terminal or a restart.
 #
 #   ./buggy-schedule.sh friday                     book a Friday-afternoon buggy every week
 #   ./buggy-schedule.sh watch 20-11-2026 [Session] look about hourly for a free buggy and book it
+#   ./buggy-schedule.sh look                       look at the tee slots after the weekly windows (read-only)
 #   ./buggy-schedule.sh status                     what is scheduled, and the last log lines
-#   ./buggy-schedule.sh remove friday|watch        stop one of them
+#   ./buggy-schedule.sh remove friday|watch|look   stop one of them
 #   ./buggy-schedule.sh sync                       copy code changes to the scheduled copy
 #   ./buggy-schedule.sh test-message               send a test iMessage from a scheduled job
 #   ./buggy-schedule.sh relay                      from a terminal: send results the jobs could not
@@ -24,6 +25,7 @@ AGENTS="$HOME/Library/LaunchAgents"
 DOMAIN="gui/$(id -u)"
 FRIDAY=in.tngf.amy-buggy-friday
 WATCH=in.tngf.amy-buggy-watch
+LOOK=in.tngf.amy-tee-look
 
 sync_copy() {
     [ "$SRC" = "$RUN" ] && return 0
@@ -46,7 +48,7 @@ notify() {
     [ -n "$to" ] || { echo "No NOTIFY_IMESSAGE_TO in .env: no message sent."; return 0; }
     if osascript -e 'on run argv' \
         -e 'tell application "Messages" to send (item 1 of argv) to participant (item 2 of argv) of (1st account whose service type = iMessage)' \
-        -e 'end run' "TNGF buggy: $1" "$to" 2>&1; then
+        -e 'end run' "${SUBJECT:-TNGF buggy}: $1" "$to" 2>&1; then
         echo "Message sent."; sent=yes
     else
         echo "Message NOT sent (see the error above)."; sent=no
@@ -94,20 +96,28 @@ watch)
     : > "$RUN/debug/buggy-watch.log"
     plist "$WATCH" buggy-watch.log "<key>RunAtLoad</key><true/>" run-watch "$2" "${3:-Afternoon}"
     echo "Watching started for $2 ${3:-Afternoon}. Log: $RUN/debug/buggy-watch.log" ;;
+look)
+    # Five minutes after the windows on Sunday (Tuesday play), Tuesday (Thursday play), Wednesday
+    # (Saturday play) and Thursday (Sunday play). The look skips itself on a day a real booking run
+    # was started. Days are also in teebot/look.py.
+    sync_copy
+    at() { echo "<dict><key>Weekday</key><integer>$1</integer><key>Hour</key><integer>$2</integer><key>Minute</key><integer>5</integer></dict>"; }
+    plist "$LOOK" tee-look.log "<key>StartCalendarInterval</key><array>$(at 0 12)$(at 2 12)$(at 3 9)$(at 4 9)</array>" run-look
+    echo "Scheduled: Sun 12:05 PM, Tue 12:05 PM, Wed 09:05 AM, Thu 09:05 AM: log in and look at the tee slots; nothing is held or booked." ;;
 remove)
-    case "${2:-}" in friday) label=$FRIDAY ;; watch) label=$WATCH ;; *) echo "remove friday|watch"; exit 2 ;; esac
+    case "${2:-}" in friday) label=$FRIDAY ;; watch) label=$WATCH ;; look) label=$LOOK ;; *) echo "remove friday|watch|look"; exit 2 ;; esac
     launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
     rm -f "$AGENTS/$label.plist"
     echo "Removed $label." ;;
 status)
-    for label in "$FRIDAY" "$WATCH"; do
+    for label in "$FRIDAY" "$WATCH" "$LOOK"; do
         if launchctl print "$DOMAIN/$label" >/dev/null 2>&1; then
             echo "$label: scheduled ($(launchctl print "$DOMAIN/$label" | grep -m1 'state =' | xargs))"
         else
             echo "$label: not scheduled"
         fi
     done
-    for f in buggy-friday.log buggy-watch.log; do
+    for f in buggy-friday.log buggy-watch.log tee-look.log; do
         [ -s "$RUN/debug/$f" ] && { echo "--- $f (last lines)"; tail -n 8 "$RUN/debug/$f"; }
     done
     exit 0 ;;
@@ -118,6 +128,13 @@ run-friday)
     caffeinate -i -w $$ &
     TEEBOT_SOURCE="Weekly job" .venv/bin/python -u -W ignore -m teebot.buggy book --date friday --session Afternoon --hole 1 --live --wait || true
     notify "$(result buggy-friday.log)" log ;;
+run-look)
+    cd "$RUN"
+    caffeinate -i -w $$ &
+    # Nothing is kept from a look that went well (asked for on 2026-11-27). Only a look that went
+    # wrong is written to debug/tee-look.log and sent as a message.
+    out=$(.venv/bin/python -u -W ignore -m teebot.look 2>&1) || { echo "$out"; SUBJECT="TNGF tee look" notify "$(result tee-look.log)"; }
+    rm -f debug/slots_*.json ;;
 run-watch)
     cd "$RUN"
     caffeinate -i -w $$ &
@@ -151,5 +168,5 @@ relay)
 run-test)
     notify "test message sent by a scheduled job. Booking results will arrive like this." ;;
 *)
-    sed -n '2,11p' "$0"; exit 2 ;;
+    sed -n '2,12p' "$0"; exit 2 ;;
 esac

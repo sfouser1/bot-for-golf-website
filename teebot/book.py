@@ -209,6 +209,7 @@ def main() -> int:
     # One row in the bookings log for every live attempt, whatever its result.
     attempt = None
     if args.live:
+        runlog.note_live_run()   # the weekly look stays away for the rest of today
         attempt = {"Playing date": args.date, "Session": args.session, "Made by": "Bot",
                    "Players": ", ".join([member_id.upper()] + partners)}
 
