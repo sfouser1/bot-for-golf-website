@@ -3,7 +3,7 @@
 Logs in, loads the slots for the playing day, notes which member slots are free
 and logs out. Nothing is held or booked: this file makes no hold or confirm call.
 
-A scheduled job runs it a few minutes after the weekly windows (see
+A scheduled job runs it once a week, a few minutes after the Sunday window (see
 LOOK_DAYS and buggy-schedule.sh).
 
 Usage:
@@ -26,9 +26,9 @@ from .client import TngfClient, TngfError
 from .list_slots import IST
 
 # Weekday of the look (Monday is 0) -> days ahead to the playing day whose window opened that day.
-# Sunday for Tuesday play, Tuesday for Thursday play, Wednesday for Saturday play, Thursday for
-# Sunday play. A look is skipped on any day a real booking run was started (see main).
-LOOK_DAYS = {6: 2, 1: 2, 2: 3, 3: 3}
+# Sunday for Tuesday play only (cut down from four looks a week on 2026-11-30). A look is skipped
+# on any day a real booking run was started (see main).
+LOOK_DAYS = {6: 2}
 SETTLE = 5 * 60        # only count slots whose window opened at least this many seconds ago
 
 
@@ -78,7 +78,7 @@ def main() -> int:
 
     date = args.date or playing_date(datetime.now(IST).date())
     if not date:
-        say("Not a look day (Sunday, Tuesday, Wednesday or Thursday): nothing done.")
+        say("Not a look day (Sunday): nothing done.")
         return 0
     try:
         label = datetime.strptime(date, "%d-%m-%Y").strftime("%a %d-%m-%Y")

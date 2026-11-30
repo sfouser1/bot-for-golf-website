@@ -3,7 +3,7 @@
 #
 #   ./buggy-schedule.sh friday                     book a Friday-afternoon buggy every week
 #   ./buggy-schedule.sh watch 20-11-2026 [Session] look about hourly for a free buggy and book it
-#   ./buggy-schedule.sh look                       look at the tee slots after the weekly windows (read-only)
+#   ./buggy-schedule.sh look                       look at the tee slots after the Sunday window (read-only)
 #   ./buggy-schedule.sh status                     what is scheduled, and the last log lines
 #   ./buggy-schedule.sh remove friday|watch|look   stop one of them
 #   ./buggy-schedule.sh sync                       copy code changes to the scheduled copy
@@ -97,13 +97,13 @@ watch)
     plist "$WATCH" buggy-watch.log "<key>RunAtLoad</key><true/>" run-watch "$2" "${3:-Afternoon}"
     echo "Watching started for $2 ${3:-Afternoon}. Log: $RUN/debug/buggy-watch.log" ;;
 look)
-    # Five minutes after the windows on Sunday (Tuesday play), Tuesday (Thursday play), Wednesday
-    # (Saturday play) and Thursday (Sunday play). The look skips itself on a day a real booking run
-    # was started. Days are also in teebot/look.py.
+    # Five minutes after the Sunday window (Tuesday play): one look a week, cut down from four on
+    # 2026-11-30. The look skips itself on a day a real booking run was started. The day is also in
+    # teebot/look.py.
     sync_copy
     at() { echo "<dict><key>Weekday</key><integer>$1</integer><key>Hour</key><integer>$2</integer><key>Minute</key><integer>5</integer></dict>"; }
-    plist "$LOOK" tee-look.log "<key>StartCalendarInterval</key><array>$(at 0 12)$(at 2 12)$(at 3 9)$(at 4 9)</array>" run-look
-    echo "Scheduled: Sun 12:05 PM, Tue 12:05 PM, Wed 09:05 AM, Thu 09:05 AM: log in and look at the tee slots; nothing is held or booked." ;;
+    plist "$LOOK" tee-look.log "<key>StartCalendarInterval</key><array>$(at 0 12)</array>" run-look
+    echo "Scheduled: Sun 12:05 PM: log in and look at the tee slots; nothing is held or booked." ;;
 remove)
     case "${2:-}" in friday) label=$FRIDAY ;; watch) label=$WATCH ;; look) label=$LOOK ;; *) echo "remove friday|watch|look"; exit 2 ;; esac
     launchctl bootout "$DOMAIN/$label" 2>/dev/null || true

@@ -1,7 +1,7 @@
 """Choosing what to look at: no network, no site."""
 import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from pathlib import Path
 
@@ -33,10 +33,8 @@ def at(hour, minute):
 class Look(unittest.TestCase):
     def test_look_days(self):
         self.assertEqual(playing_date(date(2026, 11, 29)), "01-12-2026")   # Sunday -> Tuesday
-        self.assertEqual(playing_date(date(2026, 12, 1)), "03-12-2026")    # Tuesday -> Thursday
-        self.assertEqual(playing_date(date(2026, 12, 2)), "05-12-2026")    # Wednesday -> Saturday
-        self.assertEqual(playing_date(date(2026, 12, 3)), "06-12-2026")    # Thursday -> Sunday
-        self.assertEqual(playing_date(date(2026, 12, 4)), "")
+        for ahead in range(6):                                             # Monday to Saturday: no look
+            self.assertEqual(playing_date(date(2026, 11, 30) + timedelta(days=ahead)), "")
 
     def test_only_free_member_slots_in_settled_windows(self):
         self.assertEqual(open_free_slots(DAY, at(8, 49)), [])
