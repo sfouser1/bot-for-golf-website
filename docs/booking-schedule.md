@@ -18,6 +18,10 @@ Notes:
 
 ## Weekly look (read-only)
 
+**Stopped on 2026-12-02** at the user's request ("don't do any check ins"): they said the logins were
+blocking others who use the names in the preferred list. The job is removed; do not put it back, or log
+in just to look, unless they ask. What follows describes the job as it was (`./buggy-schedule.sh look` installs it again).
+
 Asked for on 2026-11-27. A scheduled job on the Mac (`./buggy-schedule.sh look`, label `in.tngf.amy-tee-look`)
 logs in five minutes after the Sunday window, loads the slots, notes which member slots are free and
 logs out. It is read-only: nothing is held or booked (`teebot/look.py`). A first version held one slot
