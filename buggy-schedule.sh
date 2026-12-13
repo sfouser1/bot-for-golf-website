@@ -4,6 +4,8 @@
 #   ./buggy-schedule.sh friday                     book a Friday-afternoon buggy every week
 #   ./buggy-schedule.sh watch 20-11-2026 [Session] look about hourly for a free buggy and book it
 #   ./buggy-schedule.sh look                       look at the tee slots after the Sunday window (read-only)
+#   ./buggy-schedule.sh skip 18-12-2026            no weekly buggy for that Friday (skip list; `skip` alone shows it)
+#   ./buggy-schedule.sh unskip 18-12-2026          take a Friday off the skip list
 #   ./buggy-schedule.sh status                     what is scheduled, and the last log lines
 #   ./buggy-schedule.sh remove friday|watch|look   stop one of them
 #   ./buggy-schedule.sh sync                       copy code changes to the scheduled copy
@@ -109,7 +111,20 @@ remove)
     launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
     rm -f "$AGENTS/$label.plist"
     echo "Removed $label." ;;
+skip|unskip)
+    # Playing Fridays the weekly job must leave alone, one DD-MM-YYYY per line. The job reads this
+    # before it logs in, so a skipped week makes no login at all.
+    mkdir -p "$RUN"; touch "$RUN/buggy-skip-dates"
+    if [ -n "${2:-}" ]; then
+        [[ "$2" =~ ^[0-9]{2}-[0-9]{2}-[0-9]{4}$ ]] || { echo "Give the playing date as DD-MM-YYYY."; exit 2; }
+        grep -vxF "$2" "$RUN/buggy-skip-dates" > "$RUN/.buggy-skip.new" || true
+        [ "$1" = skip ] && echo "$2" >> "$RUN/.buggy-skip.new"
+        mv "$RUN/.buggy-skip.new" "$RUN/buggy-skip-dates"
+    fi
+    echo "Fridays the weekly buggy job will skip:"; sed 's/^/  /' "$RUN/buggy-skip-dates"
+    [ -s "$RUN/buggy-skip-dates" ] || echo "  (none)" ;;
 status)
+    [ -s "$RUN/buggy-skip-dates" ] && echo "Weekly buggy job skips: $(tr '\n' ' ' < "$RUN/buggy-skip-dates")"
     for label in "$FRIDAY" "$WATCH" "$LOOK"; do
         if launchctl print "$DOMAIN/$label" >/dev/null 2>&1; then
             echo "$label: scheduled ($(launchctl print "$DOMAIN/$label" | grep -m1 'state =' | xargs))"
@@ -125,6 +140,12 @@ status)
 # ---- what the scheduled jobs run (from the copy in ~/.tngf-teebot) ----
 run-friday)
     cd "$RUN"
+    target=$(date -v+7d +%d-%m-%Y)
+    if grep -qxF "$target" "$RUN/buggy-skip-dates" 2>/dev/null; then
+        echo "[$(date '+%a %d %b %H:%M:%S')] Skipped: no buggy wanted for $(date -v+7d '+%a %d %b %Y') (skip list). No login made."
+        notify "$(result buggy-friday.log)"
+        exit 0
+    fi
     caffeinate -i -w $$ &
     TEEBOT_SOURCE="Weekly job" .venv/bin/python -u -W ignore -m teebot.buggy book --date friday --session Afternoon --hole 1 --live --wait || true
     notify "$(result buggy-friday.log)" log ;;

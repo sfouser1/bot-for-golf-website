@@ -45,6 +45,7 @@ API paths are relative (`api/...`) to `booking.tngf.in`. Resource URLs inside re
 | Load slots for a date | Page `/teeslotbooking?date=DD-MM-YYYY`. Data has `sessions`, `tee_holes`, `templates`, `available_slots`, `booked_slots`, `blocked_slots`, `not_available_slots`, `booking_opening_day`, and per-template `booking_opening_time`. Exact request unconfirmed. |
 | Hold a slot | `POST api/teetime/slots/` body `{date, hole_no, time, status: "Blocked"}`. Returns the slot with its `url`. Error message `Blocked` or `Booked` means someone else has it. |
 | Confirm the booking | `PATCH api/teetime/slots/<id>/` body `{status: "Booked", players_ids: [...], guests: [...]}` with extra headers `x-amz-waf-token` and `X-Request-Source: NextJSForm`. Success is HTTP 202. |
+| Change the players on a booked slot | The confirm call again with the new full list: `PATCH api/teetime/slots/<id>/` body `{status: "Booked", players_ids: [...], guests: []}`, same two extra headers. Success is HTTP 200. Proven on 2026-12-13 (`teebot/players.py`): one player removed, then added back. |
 | Release a held slot | `PATCH api/teetime/slots/<id>/` body `{status: "Cancelled"}` |
 | Preferred group | `GET/POST/PATCH api/teetime/preferredgroup/` body `{member: <member url>, players: [...]}` |
 | Member list for player pickers | `GET api/member/?reduce_fields=true&page_size=50000&permissions=tee_slot_master_booking_access` |
