@@ -18,9 +18,11 @@ echo $$ > debug/last-run.pid
 [ -n "$MODE" ] && caffeinate -i -s -w $$ &
 
 # Preferences: tee box 1, these times only, tried in this order.
+# --assume-opens is used only while the site does not show the day; see docs/booking-schedule.md.
 # shellcheck disable=SC2086
 .venv/bin/python -u -W ignore -m teebot.book \
     --session Morning \
     --order "06:04 AM,06:18 AM,06:25 AM,06:39 AM,06:32 AM,06:11 AM" \
     --holes 1 \
+    --assume-opens "Thu 08:45 AM" \
     $MODE "$@" 2>&1 | tee debug/last-run.log

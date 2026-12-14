@@ -16,6 +16,20 @@ Notes:
 - The Sunday rows match what the site showed on 2026-11-19 (morning blocks open 08:45 AM, afternoon blocks 09:00 AM). The other rows are from the user's table and have not been checked against the site.
 - `book-sunday.sh` covers Sunday morning only. The other playing days need their own date, session and times passed to `teebot.book`.
 
+## When the site and the run disagree (added 2026-12-14)
+
+A waiting run (`teebot.book --live --wait`) reads the slots again when it logs in two minutes before the
+window, and asks only for what the site lists then.
+
+- Day not shown at the start of the run: the run waits anyway if it knows when the window opens. It takes
+  the time from the site if the site gives one; otherwise from `--assume-opens "Thu 08:45 AM"` (set in
+  `book-sunday.sh`, from the table above). Without either it stops.
+- Still none of the preferred slots listed two minutes before: it stops and requests nothing.
+- Opening time different from what the run expected: it goes by the site. If the new time is more than
+  about two and a half minutes off, it waits and logs in once more before it (at most four such moves).
+- Not tried against the real site yet; `tests/test_book.py` runs these cases against a stand-in.
+- What the site returns for a day that is not set up is unknown; both "no data" and "no slots" are handled.
+
 ## Weekly look (read-only)
 
 **Stopped on 2026-12-02** at the user's request ("don't do any check ins"): they said the logins were

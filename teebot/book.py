@@ -19,6 +19,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
+from typing import Optional
 from urllib.parse import urljoin
 
 import requests
@@ -68,9 +69,49 @@ def pick_candidates(day: dict, session: str, target: str, earliest: str, latest:
     return out
 
 
+def choose_slots(day: dict, session: str, target: str, earliest: str, latest: str, holes: list,
+                 order: list, holes_first: bool = False, include_taken: bool = False) -> list:
+    """The slots to try, in the order to try them. `order` is a list of minutes, or empty."""
+    candidates = pick_candidates(day, session, target or "12:00 PM", earliest, latest, holes, include_taken)
+    if order:
+        candidates = [c for c in candidates if minutes(c["time"]) in order]
+        if holes_first:
+            candidates.sort(key=lambda c: (holes.index(c["hole_no"]), order.index(minutes(c["time"]))))
+        else:
+            candidates.sort(key=lambda c: (order.index(minutes(c["time"])), holes.index(c["hole_no"])))
+    return candidates
+
+
 def opening_moment(day: dict, candidates: list) -> datetime:
     opens = parse_time(candidates[0]["opens"])
     d = datetime.strptime(day["booking_opening_day"], "%d-%m-%Y")
+    return datetime(d.year, d.month, d.day, opens.hour, opens.minute, tzinfo=IST)
+
+
+def listed_opening(day: dict, session: str, holes: list) -> Optional[datetime]:
+    """When the site says this session opens, even if none of its slots is free. None if it does not say."""
+    for block in (day.get("templates") or {}).get("template_details") or []:
+        try:
+            if block["guest_only"] or block["session_name"].lower() != session.lower():
+                continue
+            if block["hole_no"] not in holes:
+                continue
+            return opening_moment(day, [{"opens": block["booking_opening_time"]}])
+        except (KeyError, ValueError, TypeError, AttributeError):
+            return None
+    return None
+
+
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def assumed_opening(date_ddmmyyyy: str, rule: str) -> datetime:
+    """`rule` is like "Thu 08:45 AM": that time on the last such weekday before the playing date."""
+    name, _, clock = rule.strip().partition(" ")
+    weekday = WEEKDAYS.index(name.strip().lower()[:3])
+    opens = parse_time(clock)
+    playing = datetime.strptime(date_ddmmyyyy, "%d-%m-%Y")
+    d = playing - timedelta(days=(playing.weekday() - weekday) % 7 or 7)
     return datetime(d.year, d.month, d.day, opens.hour, opens.minute, tzinfo=IST)
 
 
@@ -183,6 +224,10 @@ def main() -> int:
     parser.add_argument("--holes-first", action="store_true",
                         help="with --order: try every time on the first hole before any time on the next hole")
     parser.add_argument("--wait", action="store_true", help="if the window is not open yet, wait for it")
+    parser.add_argument("--assume-opens", default="",
+                        help='when the site does not show the day yet, wait as if the window opens then, '
+                             'e.g. "Thu 08:45 AM" (the last Thursday before the playing date); the site\'s '
+                             "own opening time is used as soon as it shows one")
     parser.add_argument("--live", action="store_true", help="really hold and book (default is a rehearsal)")
     parser.add_argument("--include-taken", action="store_true",
                         help="also try slots the site lists as taken, in case one has been released")
@@ -197,6 +242,11 @@ def main() -> int:
         parser.error("give either --target or --order")
     for label in filter(None, [args.target, args.earliest, args.latest]):
         parse_time(label)
+    if args.assume_opens:
+        try:
+            assumed_opening(args.date, args.assume_opens)
+        except ValueError:
+            parser.error('--assume-opens must look like "Thu 08:45 AM"')
 
     load_dotenv()
     member_id = os.environ.get("TNGF_MEMBER_ID", "").strip()
@@ -220,21 +270,32 @@ def main() -> int:
     client = TngfClient()
     try:
         client.login(member_id, password)
-        day = (client.slots_for_date(args.date).get("data")) or {}
-        candidates = pick_candidates(day, args.session, args.target or "12:00 PM", args.earliest, args.latest,
-                                     holes, args.include_taken)
-        if order:
-            candidates = [c for c in candidates if minutes(c["time"]) in order]
-            if args.holes_first:
-                candidates.sort(key=lambda c: (holes.index(c["hole_no"]), order.index(minutes(c["time"]))))
-            else:
-                candidates.sort(key=lambda c: (order.index(minutes(c["time"])), holes.index(c["hole_no"])))
-        if not candidates:
-            print("No free member slots match those preferences.", file=sys.stderr)
-            note(Result="Not booked", **{"Reason if failed": "no free member slots matched the preferences",
-                                         "Slots free just after": runlog.free_summary(day)})
-            return 1
-        note(**{"Order tried": ", ".join(f"{c['time']} h{c['hole_no']}" for c in candidates[:12])})
+        def choose(day: dict) -> list:
+            return choose_slots(day, args.session, args.target, args.earliest, args.latest, holes, order,
+                                args.holes_first, args.include_taken)
+
+        def show_order(lead: str) -> None:
+            print(lead + ", ".join(f"{c['time']} hole {c['hole_no']}" for c in candidates[:12])
+                  + (" ..." if len(candidates) > 12 else ""))
+            note(**{"Order tried": ", ".join(f"{c['time']} h{c['hole_no']}" for c in candidates[:12])})
+
+        def players_fit() -> bool:
+            need, most = candidates[0]["min_members"], candidates[0]["max_players"]
+            if need <= len(player_ids) <= most:
+                return True
+            print(f"These slots need {need} to {most} members; "
+                  f"you have {len(player_ids)}. Check TNGF_PLAYERS in .env.", file=sys.stderr)
+            note(Result="Not booked", **{"Reason if failed": f"wrong number of players ({len(player_ids)})"})
+            return False
+
+        # The day may not be set up on the site yet. That is not a reason to give up
+        # if we know when the window opens: the slots are read again before it does.
+        try:
+            day = client.slots_for_date(args.date).get("data") or {}
+            nothing = "no free member slots matched the preferences"
+        except TngfError as err:
+            day, nothing = {}, f"the site showed no slots for the day ({err})"
+        candidates = choose(day)
 
         by_username = {str(m.get("username", "")).upper(): m for m in client.members()}
         missing = [p for p in partners if p not in by_username]
@@ -246,21 +307,39 @@ def main() -> int:
         note(Players=", ".join(
             f"{m.get('first_name', '')} {m.get('last_name', '')}".strip() + f" ({code})"
             for code, m in [(member_id.upper(), client.user)] + [(p, by_username[p]) for p in partners]))
-        need = candidates[0]["min_members"]
-        if not need <= len(player_ids) <= candidates[0]["max_players"]:
-            print(f"These slots need {need} to {candidates[0]['max_players']} members; "
-                  f"you have {len(player_ids)}. Check TNGF_PLAYERS in .env.", file=sys.stderr)
-            note(Result="Not booked", **{"Reason if failed": f"wrong number of players ({len(player_ids)})"})
+        if candidates and not players_fit():
             return 1
 
-        opens_at = opening_moment(day, candidates)
+        assumed = False
+        if candidates:
+            opens_at = opening_moment(day, candidates)
+        else:
+            opens_at = listed_opening(day, args.session, holes)
+            if opens_at is None and args.assume_opens:
+                opens_at, assumed = assumed_opening(args.date, args.assume_opens), True
         offset = server_clock_offset(client)
         now = datetime.fromtimestamp(time.time() + offset, IST)
+
+        def far_off() -> bool:
+            """True while there is time to log in again and read the slots before the window opens."""
+            return opens_at.timestamp() - (time.time() + offset) > LOGIN_LEAD + 30
+
+        if not candidates and (opens_at is None or not far_off()):
+            print(f"Nothing to ask for: {nothing}.", file=sys.stderr)
+            note(Result="Not booked", **{"Reason if failed": nothing,
+                                         "Slots free just after": runlog.free_summary(day)})
+            return 1
+
         print(f"Date {args.date}, {args.session.lower()} session, {len(player_ids)} players "
               f"({member_id.upper()}, {', '.join(partners)}).")
-        print(f"Window opens {opens_at:%a %d %b %Y %I:%M %p} IST; site time is now {now:%a %d %b %I:%M:%S %p}.")
-        print("Order of attempts: " + ", ".join(f"{c['time']} hole {c['hole_no']}" for c in candidates[:12])
-              + (" ..." if len(candidates) > 12 else ""))
+        print(f"Window opens {opens_at:%a %d %b %Y %I:%M %p} IST"
+              + (" (assumed; the site does not say yet)" if assumed else "")
+              + f"; site time is now {now:%a %d %b %I:%M:%S %p}.")
+        if candidates:
+            show_order("Order of attempts: ")
+        else:
+            print(f"Nothing to ask for yet: {nothing}. "
+                  "A live run waits and reads the slots again two minutes before the window opens.")
 
         if not args.live:
             print("\nRehearsal only: nothing was held or booked. Add --live to book.")
@@ -270,16 +349,51 @@ def main() -> int:
             if not args.wait:
                 print("\nThe window is not open yet. Add --wait to wait for it.", file=sys.stderr)
                 return 1
-            open_ts = opens_at.timestamp()
-            if open_ts - (time.time() + offset) > LOGIN_LEAD + 30:
+            moves = 0
+            while far_off():
+                open_ts = opens_at.timestamp()
                 print(f"Waiting; will log in again {LOGIN_LEAD} seconds before the window opens.")
                 sleep_until(open_ts - LOGIN_LEAD, offset, open_ts)
                 print("Two minutes to go: logging in again.")
                 client = TngfClient()
                 client.login(member_id, password)
                 offset = server_clock_offset(client)
+                # The first look at the slots may be hours old. Ask only for what the
+                # site lists now, and go by the opening time it gives now.
+                day = client.slots_for_date(args.date).get("data") or {}
+                fresh = choose(day)
+                if not fresh:
+                    print("The site lists none of the preferred slots as free. Nothing was requested.",
+                          file=sys.stderr)
+                    note(Result="Not booked",
+                         **{"Reason if failed": "none of the preferred slots was listed two minutes before opening",
+                            "Slots free just after": runlog.free_summary(day)})
+                    return 1
+                if fresh != candidates:
+                    gone = [f"{c['time']} hole {c['hole_no']}" for c in candidates if c not in fresh]
+                    print("The slot list has changed since the first look"
+                          + (f" (no longer listed: {', '.join(gone)})" if gone else "") + ".")
+                    candidates = fresh
+                    show_order("Order of attempts now: ")
+                    if not players_fit():
+                        return 1
+                listed = opening_moment(day, candidates)
+                if listed != opens_at:
+                    moves += 1
+                    print(f"The site gives the opening time as {listed:%a %d %b %Y %I:%M %p} IST, "
+                          f"not {opens_at:%a %d %b %I:%M %p}. Going by the site.")
+                    opens_at, assumed = listed, False
+                    if moves > 3 and far_off():
+                        print("The opening time keeps changing. Nothing was requested; start the run again.",
+                              file=sys.stderr)
+                        note(Result="Not booked", **{"Reason if failed": "the opening time kept changing"})
+                        return 1
+            if not candidates:   # the wait ended without a new look at the slots
+                print(f"Nothing to ask for: {nothing}.", file=sys.stderr)
+                note(Result="Not booked", **{"Reason if failed": nothing})
+                return 1
             print("Logged in and ready. Waiting for the window to open...")
-            sleep_until(open_ts - WARM_LEAD, offset)
+            sleep_until(opens_at.timestamp() - WARM_LEAD, offset)
 
         print_lock = threading.Lock()
 
