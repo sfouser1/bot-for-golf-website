@@ -79,4 +79,4 @@ Players saved per person (the user is always included):
 | Asked for by | Other players |
 |---|---|
 | Dhana | Jagannath Bharadwaj A R (PM867), Hemant Kumar Sinha (CS060) |
-| Jeyavelan | Sarvesh Sanjay Kumar (IMFN146), Suresh Bethavandu (IMFN109) |
+| Jeyavelan | Venkoji Rao (IMFN103), Suresh Bethavandu (IMFN109); Venkoji Rao in place of Sarvesh Sanjay Kumar (IMFN146) since 2026-12-21 |
