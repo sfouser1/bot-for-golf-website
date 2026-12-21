@@ -46,6 +46,26 @@ def minutes(label: str) -> int:
     return t.hour * 60 + t.minute
 
 
+def order_for(name: str, usual: list, env: dict) -> list:
+    """The order of times (minutes) for a booking asked for by `name`.
+
+    Someone who wants other times first has a line TNGF_ORDER_<NAME> in .env, e.g.
+    TNGF_ORDER_DHANA=06:18 AM,06:25 AM. Those times are tried first, in that order, and the
+    rest of the usual order follows. Raises ValueError if there is no such line or it cannot be read.
+    """
+    times = (env.get(f"TNGF_ORDER_{name.strip().upper()}") or "").strip()
+    if not times:
+        raise ValueError(f"no TNGF_ORDER_{name.strip().upper()} line in .env")
+    first = [minutes(t) for t in times.split(",") if t.strip()]
+    return first + [m for m in usual if m not in first]
+
+
+def players_for(name: str, env: dict) -> list:
+    """The other players kept for bookings asked for by `name` (TNGF_PLAYERS_<NAME> in .env), or []."""
+    line = env.get(f"TNGF_PLAYERS_{name.strip().upper()}") or ""
+    return [p.strip().upper() for p in line.split(",") if p.strip()]
+
+
 def pick_candidates(day: dict, session: str, target: str, earliest: str, latest: str, holes: list,
                     include_taken: bool = False) -> list:
     """Free member slots in the window, closest to the target first."""
@@ -218,6 +238,9 @@ def main() -> int:
     parser.add_argument("--target", default="", help='preferred tee time, e.g. "06:30 AM"; nearest slots are tried first')
     parser.add_argument("--order", default="", help='exact times to try, in order, e.g. "06:18 AM,06:25 AM"; '
                                                     "only these times are tried")
+    parser.add_argument("--for", dest="asked_by", default="",
+                        help="who asked for the booking, e.g. dhana: the times in TNGF_ORDER_<NAME> in .env "
+                             "are tried first, then the rest of --order")
     parser.add_argument("--earliest", default="", help='do not book before this, e.g. "06:04 AM"')
     parser.add_argument("--latest", default="", help='do not book after this, e.g. "07:15 AM"')
     parser.add_argument("--holes", default="1,10", help="starting holes in order of preference")
@@ -255,6 +278,19 @@ def main() -> int:
     if not member_id or not password:
         print("Fill in TNGF_MEMBER_ID and TNGF_PASSWORD in .env first.", file=sys.stderr)
         return 2
+    if args.asked_by:
+        if not order:
+            parser.error("--for needs --order")
+        try:
+            order = order_for(args.asked_by, order, os.environ)
+        except ValueError as err:
+            print(f"Cannot use --for {args.asked_by}: {err}.", file=sys.stderr)
+            return 2
+        print(f"Asked for by {args.asked_by}: that order of times first, then the usual ones.")
+        theirs = players_for(args.asked_by, os.environ)
+        if theirs:
+            partners = theirs
+            print(f"Players kept for {args.asked_by}: {', '.join(partners)}.")
 
     # One row in the bookings log for every live attempt, whatever its result.
     attempt = None

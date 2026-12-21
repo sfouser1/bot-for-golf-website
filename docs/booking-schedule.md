@@ -56,3 +56,27 @@ and released it; the user asked the same day for no hold at all.
   (asked for on 2026-11-27). Only a look that goes wrong is written to `~/.tngf-teebot/debug/tee-look.log`
   and sent as an iMessage.
 - Stop it with `./buggy-schedule.sh remove look`.
+
+## Bookings asked for by someone else
+
+Asked for on 2026-12-16. Dhana (Dhananjaya Das K, PM347) sometimes asks for a booking for his team; he
+need not be one of the players. For such a request run `./book-sunday.sh --for dhana` (or
+`teebot.book ... --for dhana`). The times on his line `TNGF_ORDER_DHANA` in `.env` are tried first, in
+that order, and the rest of the usual order follows. Without `--for` the usual order is used.
+
+On 2026-12-18 the user asked for the same per person for the players. A line `TNGF_PLAYERS_<NAME>` in
+`.env` gives the other players for a booking that person asks for (the user is always included); the
+run says so in its first lines. Without that line the players come from `TNGF_PLAYERS`. For Dhana the
+user gave, the same day: the user, Jagannath Bharadwaj A R (PM867) and Hemant Kumar Sinha (CS060).
+
+| Asked for by | Tried first | Then | Why |
+|---|---|---|---|
+| Dhana | 06:18, 06:25, 06:39, 06:32 AM | 06:04, 06:11 AM | prefers to start at 06:18 AM or later |
+| Jeyavelan (Jeyavelan Thangappan, IMFN119), `--for jeyavelan` | 06:04, 06:11, 06:18, 06:25, 06:32, 06:39 AM | nothing left | the earlier the better (2026-12-18) |
+
+Players saved per person (the user is always included):
+
+| Asked for by | Other players |
+|---|---|
+| Dhana | Jagannath Bharadwaj A R (PM867), Hemant Kumar Sinha (CS060) |
+| Jeyavelan | Sarvesh Sanjay Kumar (IMFN146), Suresh Bethavandu (IMFN109) |

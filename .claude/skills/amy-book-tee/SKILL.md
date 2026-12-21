@@ -21,6 +21,10 @@ The user's phrase is the instruction to run the booking; do not ask for confirma
 
 Run `./book-sunday.sh --rehearse` in the foreground and report the plan it prints. Nothing is held or booked.
 
+## A booking asked for by Dhana
+
+When the user says the booking is a request from Dhana (for his team), add `--for dhana` to the script in either mode: `./book-sunday.sh --for dhana` or `./book-sunday.sh --rehearse --for dhana`. His preferred times (06:18 AM or later) are then tried first and the usual ones after. Dhana need not be a player. The players come from `TNGF_PLAYERS_DHANA` in `.env` if that line is filled in, otherwise from `TNGF_PLAYERS`; in that case ask who is playing if the user has not said. Say which players the run printed. The same works for any other person with `TNGF_ORDER_<NAME>` and `TNGF_PLAYERS_<NAME>` lines (`--for name`). See `docs/booking-schedule.md`.
+
 ## Bookings log
 
 A live run adds its own row (booked or not) to the bookings log on the Mac. After `RUN ENDED`, copy new rows to the Google Sheet: follow `docs/bookings-log.md`.

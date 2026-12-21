@@ -58,6 +58,25 @@ class ChooseSlots(unittest.TestCase):
         self.assertEqual(labels(got), [("06:18 AM", 1), ("06:11 AM", 10), ("06:04 AM", 1)])
 
 
+class OrderFor(unittest.TestCase):
+    USUAL = [minutes(t) for t in ("06:04 AM", "06:18 AM", "06:25 AM", "06:39 AM", "06:32 AM", "06:11 AM")]
+
+    def test_their_times_first_then_the_rest_of_the_usual_order(self):
+        env = {"TNGF_ORDER_DHANA": "06:18 AM,06:25 AM,06:39 AM,06:32 AM"}
+        got = book.order_for("dhana", self.USUAL, env)
+        want = ("06:18 AM", "06:25 AM", "06:39 AM", "06:32 AM", "06:04 AM", "06:11 AM")
+        self.assertEqual(got, [minutes(t) for t in want])
+
+    def test_players_kept_for_the_person_asking(self):
+        env = {"TNGF_PLAYERS_DHANA": "pm347, PM867"}
+        self.assertEqual(book.players_for("dhana", env), ["PM347", "PM867"])
+        self.assertEqual(book.players_for("ravi", env), [])
+
+    def test_unknown_name_is_an_error(self):
+        with self.assertRaises(ValueError):
+            book.order_for("ravi", self.USUAL, {})
+
+
 class OpeningTime(unittest.TestCase):
     def test_site_opening_time_is_read_even_when_nothing_is_free(self):
         self.assertEqual(listed_opening(day({}), "Morning", [1]), datetime(2026, 12, 17, 8, 45, tzinfo=IST))
