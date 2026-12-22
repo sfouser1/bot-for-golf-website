@@ -14,6 +14,7 @@ Given by the user on 2026-11-19. All times are IST. The booking window for a pla
 Notes:
 
 - The Sunday rows match what the site showed on 2026-11-19 (morning blocks open 08:45 AM, afternoon blocks 09:00 AM). The other rows are from the user's table and have not been checked against the site.
+- A holiday on a weekday follows the weekend pattern: for Christmas Day, Fri 25 Dec 2026, the site gave the morning window as Tue 22 Dec 08:45 AM, three days before (seen on 2026-12-22). For such a day pass `--assume-opens "Tue 08:45 AM"` with the right weekday; the site's own time is used once it shows one.
 - `book-sunday.sh` covers Sunday morning only. The other playing days need their own date, session and times passed to `teebot.book`.
 
 ## When the site and the run disagree (added 2026-12-14)
