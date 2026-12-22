@@ -31,6 +31,7 @@ A live run adds its own row (booked or not) to the bookings log on the Mac. Afte
 
 ## Rules
 
-- Never start a second run while one is still going; the site allows one session per membership, and two runs can book two slots.
+- Never start a second run for the same window while one is still going; the site allows one session per membership, and two runs can book two slots.
+- Two runs for different windows may wait at the same time (the user said so on 2026-12-22), as long as the windows are well apart: each run logs in afresh two minutes before its own window, and that login ends any other session. `book-sunday.sh` keeps one log and one pid file, so start the second run with `teebot.book` directly and its own log file. Say which runs are going.
 - Do not change the preferences in `book-sunday.sh` unless the user asks.
 - If the script fails, show its message and stop. Do not retry a live booking on your own.
