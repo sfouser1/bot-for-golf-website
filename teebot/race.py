@@ -54,16 +54,23 @@ class Outcome:
 
 class Race:
     def __init__(self, slots: list, hold: Callable[[dict], Reply], log: Callable[[str], None],
-                 open_at: float, deadline: float, stagger: float = 0.25, early: float = 0.5,
+                 open_at: float, deadline: float, stagger: float = 0.25, early: float = 1.0,
                  grace: float = 1.0, hedge_after: float = 1.0, max_inflight: int = 3,
-                 poll_gap: float = 0.15, other_gap: float = 1.0) -> None:
+                 probe_gap: float = 0.1, max_probes: int = 6, other_gap: float = 1.0) -> None:
         """`slots` are in order of preference. Times are time.time() values on this computer.
 
         early        the first choice starts this long before `open_at`, to cover clock error
         stagger      each later choice starts this much after the one before it
         grace        after the first hold, wait this long for a better choice still in flight
         hedge_after  send a second request for a slot whose reply has not come after this long
-        poll_gap     pause between requests while the site says the window is not open
+        probe_gap    until the site shows the window is open, the first choice still open is
+                     asked for this often, whether or not earlier requests have answered
+        max_probes   at most this many of those requests in flight at once
+
+        `open_at` is only as good as our reading of the site's clock. So the first choice is
+        asked for again and again from `early` before it: whenever the window really opens, a
+        request reaches the site within about `probe_gap` of that moment. (On 2026-12-22 one
+        request at a time, sent 0.4 s later than intended, lost the first choice.)
         """
         self.hold = hold
         self.log = log
@@ -71,7 +78,8 @@ class Race:
         self.grace = grace
         self.hedge_after = hedge_after
         self.max_inflight = max_inflight
-        self.poll_gap = poll_gap
+        self.probe_gap = probe_gap
+        self.max_probes = max_probes
         self.other_gap = other_gap
         self.states = [
             SlotState(slot, rank, open_at - early if rank == 0 else open_at + stagger * rank)
@@ -98,7 +106,7 @@ class Race:
             elif reply.kind == TAKEN:
                 state.taken_seen = True
             elif reply.kind == NOT_OPEN:
-                state.gap = self.poll_gap
+                state.gap = self.probe_gap
             elif reply.kind == SESSION:
                 self.session_ended = True
             else:
@@ -141,18 +149,25 @@ class Race:
 
     def _launch_due(self, now: float) -> None:
         open_slots = [s for s in self.states if not s.taken_seen]
+        # Known open: the newest answer about the window was a hold or a "taken".
+        known_open = bool(self.window_news) and not self.window_closed
         for state in open_slots:
-            if now < state.start:
-                continue
+            first = state is open_slots[0]
             # While the window is closed, only the first open choice keeps asking.
-            if self.window_closed and state is not open_slots[0]:
+            if self.window_closed and not first:
+                continue
+            # Once the window is known to be open, the best choice left does not wait for its turn.
+            if now < state.start and not (first and known_open):
                 continue
             since = now - state.last_launch
-            if state.inflight == 0:
+            if first and not known_open:
+                if state.inflight < self.max_probes and since >= max(self.probe_gap, state.gap):
+                    self._launch(state, now)
+            elif state.inflight == 0:
                 if since >= state.gap:
                     self._launch(state, now)
             elif state.inflight < self.max_inflight:
-                if since >= (self.poll_gap if self.window_closed else self.hedge_after):
+                if since >= self.hedge_after:
                     self._launch(state, now)
 
     def _finish(self, best: Optional[SlotState], reason: str) -> Outcome:

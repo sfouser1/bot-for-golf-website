@@ -77,6 +77,34 @@ class OrderFor(unittest.TestCase):
             book.order_for("ravi", self.USUAL, {})
 
 
+
+class SiteClock(unittest.TestCase):
+    def test_bounds_close_in_on_the_offset_when_samples_straddle_a_tick(self):
+        # The site's clock is 0.37 s ahead; each answer is stamped 0.1 s after it was sent.
+        import math
+        samples = [(t, t + 0.2, math.floor(t + 0.1 + 0.37)) for t in (100.0, 100.3, 100.5, 100.62, 100.9)]
+        low, high = book.clock_bounds(samples)
+        self.assertLessEqual(low, 0.37)
+        self.assertGreater(high, 0.37)
+        self.assertLess(high - low, 0.35)
+
+    def test_reading_finds_an_offset_of_a_fraction_of_a_second(self):
+        import math
+        from email.utils import formatdate
+
+        class Http:
+            def head(self, url, timeout=None):
+                resp = mock.Mock()
+                resp.headers = {"Date": formatdate(math.floor(time.time() + 0.37), usegmt=True)}
+                return resp
+
+        client = mock.Mock()
+        client.http = Http()
+        offset, margin = book.read_site_clock(client)
+        self.assertAlmostEqual(offset, 0.37, delta=0.06)
+        self.assertLess(margin, 0.06)
+
+
 class OpeningTime(unittest.TestCase):
     def test_site_opening_time_is_read_even_when_nothing_is_free(self):
         self.assertEqual(listed_opening(day({}), "Morning", [1]), datetime(2026, 12, 17, 8, 45, tzinfo=IST))

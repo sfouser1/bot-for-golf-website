@@ -12,6 +12,7 @@ Usage:
     .venv/bin/python -m teebot.book --target "06:30 AM" --live --wait   # wait for the window, then book
 """
 import argparse
+import math
 import os
 import queue
 import sys
@@ -33,7 +34,7 @@ from .race import ERROR, HELD, NOT_OPEN, OTHER, SESSION, TAKEN, Race, Reply
 LOGIN_LEAD = 120      # log in this many seconds before the window opens
 TRY_FOR = 30          # keep trying this many seconds after the window opens
 WARM_LEAD = 10        # open the connections this many seconds before the window opens
-MAX_INFLIGHT = 3      # requests in flight for one slot at the same time
+MAX_INFLIGHT = 3      # requests in flight for one slot at the same time, once the window is open
 HOLD_TIMEOUT = (5, 15)  # seconds to connect, seconds to wait for the reply
 
 
@@ -135,13 +136,68 @@ def assumed_opening(date_ddmmyyyy: str, rule: str) -> datetime:
     return datetime(d.year, d.month, d.day, opens.hour, opens.minute, tzinfo=IST)
 
 
-def server_clock_offset(client: TngfClient) -> float:
-    """Seconds to add to this computer's clock to match the site's clock."""
+def clock_bounds(samples: list) -> tuple:
+    """The range the site-clock offset must lie in, from (sent, answered, site_second) samples.
+
+    The site stamped each answer at some moment between `sent` and `answered` (this computer's
+    clock), and its clock then read `site_second` and a fraction. So every sample says:
+    site_second - answered <= offset < site_second + 1 - sent. Samples that fall just before
+    and just after the site's clock ticks over to a new second pin the offset down.
+    """
+    low = max(second - answered for sent, answered, second in samples)
+    high = min(second + 1 - sent for sent, answered, second in samples)
+    return low, high
+
+
+CLOCK_SPREAD = 8    # samples taken at different points within a second
+CLOCK_AIMED = 6     # further samples aimed at the moment the site's second ticks over
+
+
+def read_site_clock(client: TngfClient, sleep=time.sleep) -> tuple:
+    """(offset, margin): seconds to add to this computer's clock to match the site's, and how
+    far off that may be. Good to about half the time one request takes (about 0.15 s)."""
+    samples = []
+
+    def sample() -> None:
+        sent = time.time()
+        resp = client.http.head(BOOKING, timeout=TIMEOUT)
+        samples.append((sent, time.time(), parsedate_to_datetime(resp.headers["Date"]).timestamp()))
+
+    for _ in range(CLOCK_SPREAD):
+        sample()
+        sleep(0.11)
+    for _ in range(CLOCK_AIMED):
+        low, high = clock_bounds(samples)
+        if high - low < 0.05:
+            break
+        middle = (low + high) / 2
+        trips = sorted(answered - sent for sent, answered, _ in samples)
+        half_trip = trips[len(trips) // 2] / 2
+        # Send so that the site stamps the answer just as its clock, by our best guess, ticks over.
+        tick = math.ceil(time.time() + middle + half_trip + 0.05) - middle
+        sleep(max(0.0, tick - half_trip - time.time()))
+        sample()
+    low, high = clock_bounds(samples)
+    if high <= low:   # the samples disagree (a clock was reset meanwhile): go by the last one alone
+        low, high = clock_bounds(samples[-1:])
+    return (low + high) / 2, (high - low) / 2
+
+
+def server_clock_offset(client: TngfClient, precise: bool = False) -> float:
+    """Seconds to add to this computer's clock to match the site's clock.
+
+    The site gives its time in whole seconds. One reading is good to about a second, which is
+    enough to decide how long to wait. `precise` takes about fourteen readings, for the moment
+    the window opens: on 2026-12-22 a single reading was 0.4 s slow and cost the first choice.
+    """
+    if precise:
+        offset, margin = read_site_clock(client)
+        print(f"Site clock read to within {margin:.2f} s.")
+        return offset
     before = time.time()
     resp = client.http.head(BOOKING, timeout=TIMEOUT)
     after = time.time()
     server = parsedate_to_datetime(resp.headers["Date"]).timestamp()
-    # The Date header has whole-second precision, so this is good to about a second.
     return server + 0.5 - (before + after) / 2
 
 
@@ -428,6 +484,8 @@ def main() -> int:
                 print(f"Nothing to ask for: {nothing}.", file=sys.stderr)
                 note(Result="Not booked", **{"Reason if failed": nothing})
                 return 1
+            if opens_at.timestamp() - (time.time() + offset) > WARM_LEAD + 15:
+                offset = server_clock_offset(client, precise=True)
             print("Logged in and ready. Waiting for the window to open...")
             sleep_until(opens_at.timestamp() - WARM_LEAD, offset)
 

@@ -29,12 +29,71 @@ class FakeSite:
 
 
 def run(site: FakeSite, **options):
-    settings = dict(stagger=0.02, early=0.0, grace=0.3, hedge_after=0.15, poll_gap=0.02, other_gap=0.05)
+    settings = dict(stagger=0.02, early=0.0, grace=0.3, hedge_after=0.15, probe_gap=0.02, other_gap=0.05)
     settings.update(options)
     now = time.time()
     race = Race(SLOTS, site.hold, lambda line: None, open_at=now, deadline=now + 2.0, **settings)
     outcome = race.run()
     return race, outcome
+
+
+class ClockSite:
+    """A site whose window opens at a moment of its own: "not open" before it, then the first
+    request for a slot holds it and later ones find it taken. Every answer takes `delay`."""
+
+    def __init__(self, opens: float, delay: float, free=("06:18 AM",)) -> None:
+        self.opens, self.delay, self.free = opens, delay, set(free)
+        self.won_at = {}
+        self.calls = []
+        self.lock = threading.Lock()
+
+    def hold(self, slot: dict) -> Reply:
+        arrived = time.time()
+        with self.lock:
+            self.calls.append(slot["time"])
+            if arrived < self.opens:
+                kind = NOT_OPEN
+            elif slot["time"] in self.free and slot["time"] not in self.won_at:
+                self.won_at[slot["time"]] = arrived
+                kind = HELD
+            else:
+                kind = TAKEN
+        time.sleep(self.delay)
+        return Reply(kind, url=f"slot/{slot['time']}/" if kind == HELD else "")
+
+
+class UncertainClockTest(unittest.TestCase):
+    """The run's idea of the opening moment can be a few tenths of a second out (22 Dec 2026)."""
+
+    def race(self, site, open_at, **options):
+        settings = dict(stagger=0.25, early=0.5, grace=0.3, hedge_after=1.0, probe_gap=0.03, other_gap=0.05)
+        settings.update(options)
+        return Race(SLOTS, site.hold, lambda line: None, open_at=open_at, deadline=open_at + 3.0, **settings)
+
+    def test_a_request_arrives_soon_after_the_real_opening_even_when_answers_are_slow(self):
+        # The window opens 0.3 s before the run expects, and each answer takes 0.1 s. Asking one
+        # request at a time could arrive up to 0.1 s late; overlapping requests arrive within a gap.
+        now = time.time()
+        site = ClockSite(opens=now + 0.2, delay=0.1)
+        outcome = self.race(site, open_at=now + 0.5).run()
+        self.assertEqual(outcome.best.slot["time"], "06:18 AM")
+        self.assertLess(site.won_at["06:18 AM"] - site.opens, 0.07)
+
+    def test_requests_in_flight_while_waiting_are_limited(self):
+        now = time.time()
+        site = ClockSite(opens=now + 0.4, delay=0.3)
+        self.race(site, open_at=now + 0.4, early=0.4, probe_gap=0.01, max_probes=4).run()
+        # 0.4 s of "not open" at 0.3 s an answer, four at a time: about eight requests, not forty.
+        self.assertLess(site.calls.count("06:18 AM"), 14)
+
+    def test_next_choice_goes_at_once_when_the_first_is_taken_before_the_expected_opening(self):
+        # The window is already open and the first choice is gone; the run thinks 0.5 s remain.
+        now = time.time()
+        site = ClockSite(opens=now - 1.0, delay=0.02, free=("06:25 AM",))
+        started = time.time()
+        outcome = self.race(site, open_at=now + 0.5).run()
+        self.assertEqual(outcome.best.slot["time"], "06:25 AM")
+        self.assertLess(time.time() - started, 0.3)   # not 0.75 s, its turn by the run's clock
 
 
 class RaceTest(unittest.TestCase):
